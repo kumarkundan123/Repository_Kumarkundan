@@ -1,0 +1,66 @@
+//@version=5
+// Chart timeframe only. Signals use the bars of whatever timeframe is selected on the chart.
+strategy(
+     "EMA 5 High Low Close",
+     overlay=true,
+     initial_capital=100000,
+     default_qty_type=strategy.percent_of_equity,
+     default_qty_value=100,
+     pyramiding=0,
+     process_orders_on_close=true,
+     calc_on_every_tick=false,
+     commission_type=strategy.commission.percent,
+     commission_value=0.0)
+
+// ---- Inputs ----
+emaLen          = input.int(5,  "EMA length", minval=1, group="EMA")
+useRangeOnEntry = input.bool(false, "Entries: require (High − Low) > ATR", group="Range filter")
+useRangeOnExit  = input.bool(false, "Exits: require (High − Low) > ATR", group="Range filter")
+atrLen          = input.int(14, "ATR length", minval=1, group="Range filter")
+
+// ---- Series ----
+// Separate 5-period EMAs. Same length and positive weights, so EMA(high) >= EMA(close) >= EMA(low).
+emaHigh  = ta.ema(high, emaLen)
+emaClose = ta.ema(close, emaLen)
+emaLow   = ta.ema(low, emaLen)
+atr      = ta.atr(atrLen)
+
+// Wide bar: this bar's range is larger than average true range.
+// Useful on entries (ignore a close that only nicks the EMA on a tiny bar).
+// Optional on exits: a grind of small bars through the EMA will not exit while this is on.
+rangeExpanded = not na(atr) and (high - low) > atr
+entryOk = not useRangeOnEntry or rangeExpanded
+exitOk  = not useRangeOnExit or rangeExpanded
+
+longEntry  = close > emaHigh and entryOk
+longExit   = close < emaClose and exitOk
+shortEntry = close < emaLow and entryOk
+shortExit  = close > emaClose and exitOk
+
+// ---- Orders ----
+// Close first, then enter, so a bar that breaks the far EMA reverses instead of flattening only.
+if longExit
+    strategy.close("Long", comment="Exit long")
+if shortExit
+    strategy.close("Short", comment="Exit short")
+if longEntry
+    strategy.entry("Long", strategy.long, comment="Long")
+if shortEntry
+    strategy.entry("Short", strategy.short, comment="Short")
+
+// ---- Chart ----
+plot(emaHigh,  "EMA High",  color=color.new(color.teal, 0))
+plot(emaClose, "EMA Close", color=color.new(color.orange, 0))
+plot(emaLow,   "EMA Low",   color=color.new(color.purple, 0))
+
+wasFlatOrShort = strategy.position_size <= 0
+wasFlatOrLong  = strategy.position_size >= 0
+inLong         = strategy.position_size > 0
+inShort        = strategy.position_size < 0
+
+plotshape(longEntry and wasFlatOrShort, title="Long entry", style=shape.triangleup, location=location.belowbar, color=color.teal, size=size.tiny, text="L")
+plotshape(shortEntry and wasFlatOrLong, title="Short entry", style=shape.triangledown, location=location.abovebar, color=color.purple, size=size.tiny, text="S")
+plotshape(longExit and inLong and not shortEntry, title="Long exit", style=shape.xcross, location=location.abovebar, color=color.orange, size=size.tiny)
+plotshape(shortExit and inShort and not longEntry, title="Short exit", style=shape.xcross, location=location.belowbar, color=color.orange, size=size.tiny)
+
+bgcolor((useRangeOnEntry or useRangeOnExit) and rangeExpanded ? color.new(color.blue, 92) : na, title="Range > ATR")
